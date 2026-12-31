@@ -4,7 +4,7 @@ import './App.css'
 const PAGE_SIZE = 10
 const MASONRY_PAGE_SIZE = 30
 const VIEW_MODE_KEY = 'txthub_view_mode'
-const VERSION = 'v1.0.6'
+const VERSION = 'v1.0.9'
 const PERF_HISTORY_KEY = 'txthub_perf_history'
 const PERF_HISTORY_MAX = 20
 let perfBucket = null
@@ -310,10 +310,10 @@ function MessageActions({ msg, copiedId, onCopy, onToggleProcess, onEdit, onDele
 
 function ViewSwitch({ mode, onChange }) {
   return (
-    <div role="group" aria-label="展示形式" className="inline-flex items-center bg-gray-200/70 p-1 rounded-lg">
+    <div role="group" aria-label="展示形式" className="inline-flex items-center bg-gray-200/70 p-0.5 rounded-lg">
       {[['list', '列表'], ['masonry', '瀑布流']].map(([value, label]) => (
         <button key={value} type="button" aria-pressed={mode === value} onClick={() => onChange(value)}
-          className={`px-3 py-1.5 min-h-[44px] sm:min-h-0 text-sm rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+          className={`px-2.5 py-1.5 sm:py-1 min-h-[44px] sm:min-h-0 text-sm rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
             ${mode === value ? 'bg-white text-blue-600 shadow-sm font-medium' : 'text-gray-500 hover:text-gray-700'}`}>
           {label}
         </button>
@@ -389,6 +389,14 @@ function App() {
   const [viewMode, setViewMode] = useState(() => localStorage.getItem(VIEW_MODE_KEY) === 'masonry' ? 'masonry' : 'list')
   const [loadingMore, setLoadingMore] = useState(false)
   const isMasonry = viewMode === 'masonry'
+  const taRef = useRef(null)
+  // 输入框自动长高：随内容增长（上限 140px），清空后收回单行
+  useEffect(() => {
+    const el = taRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 140) + 'px'
+  }, [input])
 
   const fetchMessages = useCallback(async (p = 1, append = false) => {
     const pageSize = isMasonry ? MASONRY_PAGE_SIZE : PAGE_SIZE
@@ -533,83 +541,101 @@ function App() {
   })
 
   return (
-    <div className={`min-h-screen bg-gray-50 ${isMasonry ? 'p-4 sm:p-6' : 'p-4 sm:p-8'}`}>
+    <div className={`min-h-screen bg-gray-50 px-4 pt-3 pb-4 sm:px-6 sm:pt-4 sm:pb-6 ${isMasonry ? '' : 'sm:px-8'}`}>
       <div className={isMasonry ? 'w-full max-w-[1920px] mx-auto' : 'max-w-3xl mx-auto'}>
-        <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6">
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">文枢</h1>
-            <span className="text-xs bg-gray-200/70 text-gray-500 px-2 py-0.5 rounded-full font-medium">{VERSION}</span>
-          </div>
-          <div className="flex items-center gap-2 sm:gap-3">
-            <span className="text-sm text-gray-500">{username}</span>
-            <button onClick={logout} className="text-sm text-gray-400 hover:text-gray-600 py-3 -my-1 px-1 -mr-1 transition">退出</button>
+        {/* ── 输入区：独立圆角矩形（无外层卡片），与下方筛选/内容区语义分离 ── */}
+        <div className="flex flex-wrap items-center gap-2 sm:gap-4 mb-3">
+          <form onSubmit={handleSubmit}
+            className="w-full sm:w-auto sm:flex-1 flex items-center gap-2 sm:gap-2.5 bg-white border border-gray-200 rounded-2xl shadow-sm pl-3.5 pr-1.5 py-1.5 min-w-0 transition focus-within:ring-2 focus-within:ring-blue-500/30 focus-within:border-blue-400">
+            <div className="flex flex-col justify-center leading-none shrink-0">
+              <h1 className="text-sm sm:text-base font-bold tracking-tight">文枢</h1>
+              <span className="text-[9px] sm:text-[10px] text-gray-400 font-medium mt-0.5">{VERSION}</span>
+            </div>
+            <div className="w-px self-stretch my-1 bg-gray-200 shrink-0" aria-hidden="true" />
+            <textarea ref={taRef} value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown}
+              disabled={submitting} rows={3}
+              placeholder="输入消息…  Enter 发送 · Shift+Enter 换行"
+              className={`flex-1 min-w-0 bg-transparent px-0 py-0 resize-none text-sm sm:text-[13px] leading-5 placeholder:text-gray-400 focus:outline-none overflow-y-auto ${submitting ? 'opacity-60' : ''}`} />
+            <button type="submit" disabled={submitting}
+              className={`shrink-0 self-stretch px-4 sm:px-5 min-h-[44px] sm:min-h-0 text-sm text-white bg-blue-500 rounded-xl shadow-sm transition
+                ${submitting ? 'bg-blue-400 cursor-not-allowed' : 'hover:bg-blue-600 hover:shadow-md'}`}>
+              {submitting ? '发布中' : '发布'}</button>
+          </form>
+
+          <div className="flex items-center gap-1 ml-auto shrink-0">
+            <span className="text-xs text-gray-500">{username}</span>
+            <button onClick={logout} title="退出登录" aria-label="退出登录"
+              className="p-2 -m-1.5 sm:m-0 sm:p-1 flex items-center justify-center min-w-[44px] sm:min-w-0 min-h-[44px] sm:min-h-0 text-gray-400 hover:text-gray-600 transition">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.8" stroke="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M18 15l3-3m0 0l-3-3m3 3H9" />
+              </svg>
+            </button>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="mb-4 sm:mb-6 relative">
-          <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown} disabled={submitting}
-            placeholder="输入消息... (Enter 发送，Shift+Enter 换行)" rows={3}
-            className={`w-full p-3.5 pb-14 sm:pb-12 bg-white border border-gray-200 rounded-xl shadow-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 font-sans sm:font-mono text-sm sm:text-base placeholder:text-gray-400 transition ${submitting ? 'opacity-60' : ''}`} />
-          <button type="submit" disabled={submitting}
-            className={`absolute right-3 bottom-3 px-5 sm:px-6 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-white rounded-lg shadow-sm transition
-              ${submitting ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-500 hover:bg-blue-600 hover:shadow-md'}`}>
-            {submitting ? '发布中...' : '发布'}</button>
-        </form>
+        {/* ── 内容区大卡片：标签筛选表头（归属内容）+ 卡片列表 ── */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mb-2.5">
+          <div className="px-3 sm:px-5 py-2.5 sm:py-3 border-b border-gray-100">
+            <div className="flex flex-wrap items-center gap-x-1.5 sm:gap-x-2 gap-y-1">
+              {tags.length > 0 && (
+                <>
+                  <span className="text-xs text-gray-400 mr-0.5">筛选：</span>
+                  {tags.map(t => {
+                    const c = TAG_COLORS[t.name] || DEFAULT_TAG_COLOR
+                    const isActive = activeTag === t.name
+                    return (
+                      <button key={t.name} onClick={() => clickTag(t.name)}
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-2 sm:px-2.5 sm:py-0.5 min-h-[44px] sm:min-h-0 text-sm font-medium transition shadow-sm
+                          ${isActive ? `${c.active} shadow` : `${c.border} ${c.bg} ${c.text} hover:opacity-80`}`}>
+                        {t.name}
+                        <span className={`text-xs ${isActive ? 'opacity-80' : 'opacity-50'}`}>{t.count}</span>
+                      </button>
+                    )
+                  })}
+                  {activeTag && (
+                    <button onClick={() => { setActiveTag(null); setPage(1) }}
+                      className="text-xs text-gray-400 hover:text-gray-600 ml-1 py-3 sm:py-1 -my-1 sm:-my-0.5 transition">清除筛选</button>
+                  )}
+                </>
+              )}
+              <div className="flex items-center justify-between sm:justify-end gap-3 grow sm:grow-0 sm:ml-auto">
+                <div className="text-xs text-gray-400">
+                  共 {total} 条{activeTag ? ` · 筛选：${activeTag}` : ''}
+                  {isMasonry && messages.length > 0 && ` · 已显示 ${messages.length} 条`}
+                </div>
+                <ViewSwitch mode={viewMode} onChange={switchView} />
+              </div>
+            </div>
+          </div>
 
-        {tags.length > 0 && (
-          <div className="flex items-center gap-1.5 sm:gap-2 mb-3 sm:mb-4 flex-wrap">
-            <span className="text-sm text-gray-400 mr-0.5 sm:mr-1">标签：</span>
-            {tags.map(t => {
-              const c = TAG_COLORS[t.name] || DEFAULT_TAG_COLOR
-              const isActive = activeTag === t.name
-              return (
-                <button key={t.name} onClick={() => clickTag(t.name)}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-2 sm:py-1 min-h-[44px] sm:min-h-0 text-sm font-medium transition shadow-sm
-                    ${isActive ? `${c.active} shadow` : `${c.border} ${c.bg} ${c.text} hover:opacity-80`}`}>
-                  {t.name}
-                  <span className={`text-xs ${isActive ? 'opacity-80' : 'opacity-50'}`}>{t.count}</span>
-                </button>
+          <div className="bg-gray-50 px-3 sm:px-4 py-3 sm:py-4">
+            {loading ? (
+              <div className="py-12 text-center text-sm text-gray-400">加载中…</div>
+            ) : isMasonry ? (
+              <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 2xl:columns-5 [column-gap:0.75rem]">
+                {messages.map(msg => <MessageCard key={msg.id} {...cardProps(msg)} />)}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {messages.map(msg => <MessageCard key={msg.id} {...cardProps(msg)} />)}
+              </div>
+            )}
+
+            {isMasonry ? (
+              messages.length < total && (
+                <div className="mt-6 flex justify-center">
+                  <button onClick={loadMore} disabled={loadingMore}
+                    className="px-6 py-2.5 min-h-[44px] text-sm bg-white border rounded-lg hover:bg-gray-50 text-gray-600 disabled:opacity-50 transition">
+                    {loadingMore ? '加载中…' : `加载更多（还有 ${total - messages.length} 条）`}
+                  </button>
+                </div>
               )
-            })}
-            {activeTag && (
-              <button onClick={() => { setActiveTag(null); setPage(1) }}
-                className="text-xs text-gray-400 hover:text-gray-600 ml-1 py-3 -my-1 transition">清除筛选</button>
+            ) : (
+              <Pagination page={page} totalPages={totalPages} onPage={p => loadAll(p)} />
             )}
           </div>
-        )}
-
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="text-sm text-gray-400">
-            共 {total} 条{activeTag ? ` · 筛选：${activeTag}` : ''}
-            {isMasonry && messages.length > 0 && ` · 已显示 ${messages.length} 条`}
-          </div>
-          <ViewSwitch mode={viewMode} onChange={switchView} />
         </div>
-
-        {loading ? (
-          <div className="py-12 text-center text-sm text-gray-400">加载中…</div>
-        ) : isMasonry ? (
-          <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 2xl:columns-5 [column-gap:0.75rem]">
-            {messages.map(msg => <MessageCard key={msg.id} {...cardProps(msg)} />)}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {messages.map(msg => <MessageCard key={msg.id} {...cardProps(msg)} />)}
-          </div>
-        )}
-
-        {isMasonry ? (
-          messages.length < total && (
-            <div className="mt-6 flex justify-center">
-              <button onClick={loadMore} disabled={loadingMore}
-                className="px-6 py-2.5 min-h-[44px] text-sm bg-white border rounded-lg hover:bg-gray-50 text-gray-600 disabled:opacity-50 transition">
-                {loadingMore ? '加载中…' : `加载更多（还有 ${total - messages.length} 条）`}
-              </button>
-            </div>
-          )
-        ) : (
-          <Pagination page={page} totalPages={totalPages} onPage={p => loadAll(p)} />
-        )}
 
         <PerfPanel
           current={perfCurrent}

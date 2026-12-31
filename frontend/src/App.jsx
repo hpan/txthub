@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import './App.css'
 
 const PAGE_SIZE = 10
-const VERSION = 'v1.0.2'
+const VERSION = 'v1.0.4'
 const PERF_HISTORY_KEY = 'txthub_perf_history'
 const PERF_HISTORY_MAX = 20
 let perfBucket = null
@@ -317,11 +317,6 @@ function App() {
   const [perfCurrent, setPerfCurrent] = useState(null)
   const [perfHistory, setPerfHistory] = useState(loadPerfHistory)
 
-  const fetchTags = useCallback(async () => {
-    const res = await api('/api/tags')
-    if (res.ok) setTags(await res.json())
-  }, [])
-
   const fetchMessages = useCallback(async () => {
     let url = `/api/messages?page=${page}&page_size=${PAGE_SIZE}`
     if (activeTag) url += `&tag=${encodeURIComponent(activeTag)}`
@@ -329,6 +324,7 @@ function App() {
     if (res.status === 401) { localStorage.clear(); setUsername(null); return }
     const data = await res.json()
     setMessages(data.items)
+    if (data.tags) setTags(data.tags)
     setTotal(data.total)
     setTotalPages(data.total_pages)
   }, [page, activeTag])
@@ -338,7 +334,7 @@ function App() {
     perfBucket = []
     const start = performance.now()
     try {
-      await Promise.all([fetchMessages(), fetchTags()])
+      await fetchMessages()
       const entries = perfBucket || []
       const summary = {
         at: Date.now(),
@@ -357,7 +353,7 @@ function App() {
       perfBucket = null
       setLoading(false)
     }
-  }, [fetchMessages, fetchTags])
+  }, [fetchMessages])
 
   useEffect(() => { if (username) loadAll() }, [username, loadAll])
 
@@ -390,7 +386,6 @@ function App() {
   const deleteMessage = async (id) => {
     await api(`/api/messages/${id}`, { method: 'DELETE' })
     fetchMessages()
-    fetchTags()
   }
 
   const startEdit = (msg) => {
@@ -407,7 +402,6 @@ function App() {
     setEditingId(null)
     setEditContent('')
     fetchMessages()
-    fetchTags()
   }
 
   const cancelEdit = () => {
@@ -434,7 +428,7 @@ function App() {
 
   return (
     <div className="min-h-screen bg-gray-100 p-4 sm:p-8">
-      <div className="max-w-2xl mx-auto">
+      <div className="max-w-3xl mx-auto">
         <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl sm:text-3xl font-bold">文枢</h1>
@@ -486,63 +480,51 @@ function App() {
           <div className="py-12 text-center text-sm text-gray-400">加载中…</div>
         ) : (
         <div className="space-y-3">
-          {messages.map(msg => {
-            const isCode = msg.tags && msg.tags.includes('代码')
-            const actions = (
-              <MessageActions
-                msg={msg}
-                copiedId={copiedId}
-                onCopy={copyToClipboard}
-                onToggleProcess={toggleProcess}
-                onEdit={() => startEdit(msg)}
-                onDelete={() => deleteMessage(msg.id)}
-              />
-            )
-            return (
-              <div key={msg.id} className={`group p-3 sm:p-4 rounded-lg border ${msg.is_processed ? 'bg-gray-50 border-gray-300' : 'bg-white border-gray-200'}`}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    {editingId === msg.id ? (
-                      <div className="flex gap-2 w-full">
-                        <textarea value={editContent} onChange={e => setEditContent(e.target.value)}
-                          className="flex-1 min-w-0 p-2 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-mono"
-                          rows={4} autoFocus
-                          onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) { saveEdit(msg.id) }; if (e.key === 'Escape') cancelEdit() }} />
-                        <div className="flex flex-col gap-1">
-                          <button onClick={() => saveEdit(msg.id)}
-                            className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">保存</button>
-                          <button onClick={cancelEdit}
-                            className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-gray-200 text-gray-600 rounded hover:bg-gray-300">取消</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className={`flex items-start gap-2 ${isCode ? 'sm:flex-col' : ''}`}>
-                        <span className="hidden sm:inline text-xs text-gray-400 font-mono shrink-0">#{msg.id}</span>
-                        <div className="flex-1 min-w-0">
-                          <MessageContent msg={msg} />
-                          {msg.is_edited && <span className="text-xs text-gray-400 ml-1">(已编辑)</span>}
-                        </div>
-                      </div>
-                    )}
+          {messages.map(msg => (
+            <div key={msg.id} className={`group p-3 sm:p-4 rounded-lg border ${msg.is_processed ? 'bg-gray-50 border-gray-300' : 'bg-white border-gray-200'}`}>
+              {editingId === msg.id ? (
+                <div className="flex gap-2 w-full">
+                  <textarea value={editContent} onChange={e => setEditContent(e.target.value)}
+                    className="flex-1 min-w-0 p-2 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-mono"
+                    rows={4} autoFocus
+                    onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) { saveEdit(msg.id) }; if (e.key === 'Escape') cancelEdit() }} />
+                  <div className="flex flex-col gap-1">
+                    <button onClick={() => saveEdit(msg.id)}
+                      className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">保存</button>
+                    <button onClick={cancelEdit}
+                      className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-gray-200 text-gray-600 rounded hover:bg-gray-300">取消</button>
                   </div>
-                  {editingId !== msg.id && <div className="hidden sm:flex">{actions}</div>}
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {msg.tags.map(t => <TagBadge key={t} name={t} small />)}
-                    <span className="sm:hidden text-xs text-gray-400 font-mono">#{msg.id}</span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-gray-400">
-                      <span className="sm:hidden">{formatShortTime(msg.created_at)}</span>
-                      <span className="hidden sm:inline">{formatTime(msg.created_at)}</span>
-                    </span>
-                    {editingId !== msg.id && <div className="flex sm:hidden">{actions}</div>}
-                  </div>
+              ) : (
+                <div>
+                  <MessageContent msg={msg} />
+                  {msg.is_edited && <span className="text-xs text-gray-400 ml-1">(已编辑)</span>}
+                </div>
+              )}
+              <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs text-gray-400 font-mono">#{msg.id}</span>
+                  {msg.tags.map(t => <TagBadge key={t} name={t} small />)}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs text-gray-400" title={formatTime(msg.created_at)}>
+                    <span className="sm:hidden">{formatShortTime(msg.created_at)}</span>
+                    <span className="hidden sm:inline">{formatTime(msg.created_at)}</span>
+                  </span>
+                  {editingId !== msg.id && (
+                    <MessageActions
+                      msg={msg}
+                      copiedId={copiedId}
+                      onCopy={copyToClipboard}
+                      onToggleProcess={toggleProcess}
+                      onEdit={() => startEdit(msg)}
+                      onDelete={() => deleteMessage(msg.id)}
+                    />
+                  )}
                 </div>
               </div>
-            )
-          })}
+            </div>
+          ))}
         </div>
         )}
 

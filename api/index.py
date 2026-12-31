@@ -69,13 +69,20 @@ async def perf_middleware(request, call_next):
 _db_initialized = False
 
 def get_db_url():
+    urls = []
     for key in ["DATABASE_URL", "POSTGRES_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL_NON_POOLING"]:
         url = os.environ.get(key)
         if url:
             if url.startswith("postgres://"):
                 url = url.replace("postgres://", "postgresql://", 1)
+            urls.append(url)
+    if not urls:
+        raise RuntimeError("No database URL found")
+    # Prefer Neon's pooled endpoint for serverless traffic
+    for url in urls:
+        if "-pooler." in url:
             return url
-    raise RuntimeError("No database URL found")
+    return urls[0]
 
 def init_db():
     conn = psycopg2.connect(get_db_url())
@@ -85,6 +92,8 @@ def init_db():
     c.execute('CREATE TABLE IF NOT EXISTS messages (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), content TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, is_processed BOOLEAN NOT NULL DEFAULT FALSE)')
     c.execute('CREATE TABLE IF NOT EXISTS tags (id SERIAL PRIMARY KEY, name TEXT UNIQUE NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS message_tags (message_id INTEGER NOT NULL REFERENCES messages(id), tag_id INTEGER NOT NULL REFERENCES tags(id), PRIMARY KEY (message_id, tag_id))')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_messages_user_created ON messages (user_id, created_at DESC, id DESC)')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_message_tags_tag ON message_tags (tag_id)')
     # Migration: only alter when the column is actually missing or has the old type
     c.execute("SELECT data_type FROM information_schema.columns WHERE table_name = 'messages' AND column_name = 'created_at'")
     row = c.fetchone()
@@ -193,6 +202,10 @@ def ensure_tag(conn, name):
     c.execute("INSERT INTO tags (name) VALUES (%s) RETURNING id", (name,))
     return c.fetchone()[0]
 
+def get_tag_counts(c, user_id):
+    c.execute('SELECT t.name, COUNT(mt.message_id) as count FROM tags t JOIN message_tags mt ON t.id = mt.tag_id JOIN messages m ON mt.message_id = m.id WHERE m.user_id = %s GROUP BY t.id ORDER BY count DESC', (user_id,))
+    return [{"name": r[0], "count": r[1]} for r in c.fetchall()]
+
 class UserCreate(BaseModel):
     username: str
     password: str
@@ -212,6 +225,7 @@ class Message(BaseModel):
 
 class PaginatedMessages(BaseModel):
     items: List[Message]
+    tags: List[dict] = []
     total: int
     page: int
     page_size: int
@@ -279,10 +293,9 @@ def get_me(user_id: int = Depends(get_current_user)):
 def list_tags(user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
-    c.execute('SELECT t.name, COUNT(mt.message_id) as count FROM tags t JOIN message_tags mt ON t.id = mt.tag_id JOIN messages m ON mt.message_id = m.id WHERE m.user_id = %s GROUP BY t.id ORDER BY count DESC', (user_id,))
-    rows = c.fetchall()
+    result = get_tag_counts(c, user_id)
     conn.close()
-    return [{"name": r[0], "count": r[1]} for r in rows]
+    return result
 
 @app.post("/api/messages", response_model=Message)
 def create_message(msg: MessageCreate, user_id: int = Depends(get_current_user)):
@@ -328,8 +341,9 @@ def list_messages(page: int = 1, page_size: int = 10, tag: Optional[str] = None,
         item = {"id": r[0], "user_id": r[1], "username": r[2], "content": r[3], "created_at": r[4], "is_processed": r[5], "is_edited": r[6] if len(r) > 6 else False}
         item["tags"] = tags_by_msg.get(item["id"], [])
         items.append(item)
+    tag_counts = get_tag_counts(c, user_id)
     conn.close()
-    return {"items": items, "total": total, "page": page, "page_size": page_size, "total_pages": total_pages}
+    return {"items": items, "tags": tag_counts, "total": total, "page": page, "page_size": page_size, "total_pages": total_pages}
 
 @app.put("/api/messages/{message_id}/process")
 def process_message(message_id: int, user_id: int = Depends(get_current_user)):

@@ -2,7 +2,10 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import './App.css'
 
 const PAGE_SIZE = 10
-const VERSION = 'v1.0.0'
+const VERSION = 'v1.0.2'
+const PERF_HISTORY_KEY = 'txthub_perf_history'
+const PERF_HISTORY_MAX = 20
+let perfBucket = null
 
 
 function formatTime(ts) {
@@ -11,11 +14,30 @@ function formatTime(ts) {
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
-function api(path, opts = {}) {
+function formatShortTime(ts) {
+  const d = new Date(ts * 1000)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+async function api(path, opts = {}) {
   const token = localStorage.getItem('token')
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }
   if (token) headers['Authorization'] = `Bearer ${token}`
-  return fetch(path, { ...opts, headers })
+  const start = performance.now()
+  const res = await fetch(path, { ...opts, headers })
+  if (perfBucket) perfBucket.push({
+    path: path.split('?')[0],
+    method: opts.method || 'GET',
+    ms: performance.now() - start,
+    serverMs: Number(res.headers.get('X-Server-Ms')) || 0,
+    queries: Number(res.headers.get('X-Query-Count')) || 0,
+  })
+  return res
+}
+
+function loadPerfHistory() {
+  try { return JSON.parse(localStorage.getItem(PERF_HISTORY_KEY) || '[]') } catch { return [] }
 }
 
 function AuthPage({ onLogin }) {
@@ -42,7 +64,7 @@ function AuthPage({ onLogin }) {
 
   return (
     <div className="min-h-screen bg-gray-100 flex items-center justify-center">
-      <div className="bg-white p-8 rounded-xl shadow-md w-full max-w-sm">
+      <div className="bg-white p-6 sm:p-8 rounded-xl shadow-md w-full max-w-sm mx-4">
         <div className="flex items-center justify-center gap-2 mb-6">
           <h1 className="text-2xl font-bold">文枢</h1>
           <span className="text-xs bg-gray-200 text-gray-500 px-2 py-0.5 rounded-full">{VERSION}</span>
@@ -55,9 +77,9 @@ function AuthPage({ onLogin }) {
         </div>
         <form onSubmit={submit} className="space-y-4">
           <input value={username} onChange={e => setUsername(e.target.value)} placeholder="用户名"
-            className="w-full p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            className="w-full p-3 min-h-[44px] border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
           <input value={password} onChange={e => setPassword(e.target.value)} type="password" placeholder="密码"
-            className="w-full p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            className="w-full p-3 min-h-[44px] border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
           {error && <p className="text-red-500 text-sm">{error}</p>}
           <button type="submit"
             className="w-full py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition">
@@ -70,23 +92,32 @@ function AuthPage({ onLogin }) {
 }
 
 function Pagination({ page, totalPages, onPage }) {
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 640)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)')
+    const onChange = (e) => setNarrow(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
   if (totalPages <= 1) return null
+  const radius = narrow ? 1 : 2
+  const minSpan = radius * 2 + 1
   const pages = []
-  let start = Math.max(1, page - 2)
-  let end = Math.min(totalPages, page + 2)
-  if (end - start < 4) {
-    if (start === 1) end = Math.min(totalPages, start + 4)
-    else start = Math.max(1, end - 4)
+  let start = Math.max(1, page - radius)
+  let end = Math.min(totalPages, page + radius)
+  if (end - start < minSpan) {
+    if (start === 1) end = Math.min(totalPages, start + minSpan - 1)
+    else start = Math.max(1, end - minSpan + 1)
   }
   for (let i = start; i <= end; i++) pages.push(i)
   const btn = (p, label, disabled = false) => (
     <button key={label} disabled={disabled || p === page} onClick={() => onPage(p)}
-      className={`px-3 py-1.5 text-sm rounded border transition
+      className={`px-2.5 sm:px-3 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-sm rounded border transition
         ${p === page ? 'bg-blue-500 text-white border-blue-500' : 'bg-white hover:bg-gray-50'}
         ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}>{label}</button>
   )
   return (
-    <div className="flex items-center gap-1.5 mt-6 justify-center flex-wrap">
+    <div className="flex items-center gap-1 sm:gap-1.5 mt-5 sm:mt-6 justify-center flex-wrap">
       {btn(1, '首页', page === 1)}
       {btn(page - 1, '‹', page === 1)}
       {start > 1 && <span className="px-1 text-gray-400">…</span>}
@@ -94,6 +125,71 @@ function Pagination({ page, totalPages, onPage }) {
       {end < totalPages && <span className="px-1 text-gray-400">…</span>}
       {btn(page + 1, '›', page === totalPages)}
       {btn(totalPages, '尾页', page === totalPages)}
+    </div>
+  )
+}
+
+function PerfPanel({ current, history, onClear }) {
+  const [open, setOpen] = useState(true)
+  const maxMs = Math.max(1, ...history.map(h => h.loadMs))
+  return (
+    <div className="mt-8 pt-4 border-t border-gray-200 text-xs text-gray-500">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <button onClick={() => setOpen(!open)}
+          className="flex items-center gap-1.5 py-2 min-h-[44px] sm:min-h-0 text-gray-600 hover:text-gray-800 font-medium">
+          <span>性能看板</span>
+          <span className="text-gray-400">{open ? '▾' : '▸'}</span>
+        </button>
+        {current && (
+          <div className="flex items-center gap-2 font-mono">
+            <span>本次 <b className="text-gray-800">{Math.round(current.loadMs)}ms</b></span>
+            <span>·</span>
+            <span><b className="text-gray-800">{current.queries}</b> 次查询</span>
+            <span>·</span>
+            <span>服务端 <b className="text-gray-800">{Math.round(current.serverMs)}ms</b></span>
+          </div>
+        )}
+      </div>
+      {open && (
+        <div className="mt-2 space-y-3">
+          {current && current.entries.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-gray-400">本次请求明细</div>
+              {current.entries.map((e, i) => (
+                <div key={i} className="flex items-center justify-between gap-2 font-mono">
+                  <span className="text-gray-600 truncate">{e.method} {e.path}</span>
+                  <span className="shrink-0">{Math.round(e.ms)}ms · 服务端 {Math.round(e.serverMs)}ms · {e.queries} 次查询</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div>
+            <div className="flex items-center justify-between">
+              <span className="text-gray-400">最近加载记录（优化前后对比）</span>
+              {history.length > 0 && (
+                <button onClick={onClear} className="text-gray-400 hover:text-gray-600 py-2 -my-1 px-1">清空</button>
+              )}
+            </div>
+            {history.length === 0 ? (
+              <div className="py-2 text-gray-400">暂无记录</div>
+            ) : (
+              <div className="mt-1 space-y-1">
+                {history.slice(-8).reverse().map((h, i) => (
+                  <div key={h.at + '-' + i} title={`v${h.version} · 服务端 ${Math.round(h.serverMs)}ms`}
+                    className="flex items-center gap-2 font-mono">
+                    <span className="text-gray-400 w-12 shrink-0">{formatShortTime(h.at / 1000)}</span>
+                    <div className="flex-1 bg-gray-200 rounded h-2 overflow-hidden">
+                      <div className="bg-blue-400 h-2 rounded" style={{ width: `${Math.max(4, h.loadMs / maxMs * 100)}%` }} />
+                    </div>
+                    <span className="w-16 text-right shrink-0">{Math.round(h.loadMs)}ms</span>
+                    <span className="w-14 text-right shrink-0">{h.queries} 查询</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -109,7 +205,7 @@ function LinkifyText({ text }) {
   const urlRegex = /(https?:\/\/[^\s]+)/g
   const parts = text.split(urlRegex)
   return (
-    <span className="whitespace-pre-wrap">
+    <span className="whitespace-pre-wrap break-words">
       {parts.map((part, i) =>
         urlRegex.test(part) ? (
           <a key={i} href={part} target="_blank" rel="noopener noreferrer"
@@ -158,21 +254,48 @@ function MoreMenu({ onEdit, onDelete }) {
   return (
     <div className="relative" ref={ref}>
       <button onClick={() => setOpen(!open)}
-        className="w-7 h-7 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded transition text-lg leading-none">
+        className="w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded transition text-lg leading-none">
         ⋯
       </button>
       {open && (
-        <div className="absolute right-0 top-8 bg-white border rounded-lg shadow-lg py-1 z-10 min-w-[80px]">
+        <div className="absolute right-0 top-11 sm:top-8 bg-white border rounded-lg shadow-lg py-1 z-10 min-w-[96px] sm:min-w-[80px]">
           <button onClick={() => { onEdit(); setOpen(false) }}
-            className="w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 text-left">
+            className="w-full px-4 py-3 sm:py-2 text-sm text-gray-700 hover:bg-gray-50 text-left">
             编辑
           </button>
           <button onClick={() => { onDelete(); setOpen(false) }}
-            className="w-full px-4 py-2 text-sm text-red-500 hover:bg-red-50 text-left">
+            className="w-full px-4 py-3 sm:py-2 text-sm text-red-500 hover:bg-red-50 text-left">
             删除
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+function MessageActions({ msg, copiedId, onCopy, onToggleProcess, onEdit, onDelete, className = '' }) {
+  return (
+    <div className={`flex items-center gap-1.5 shrink-0 ${className}`}>
+      <button onClick={() => onCopy(msg.content, msg.id)} title="复制"
+        className={`w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center rounded-full transition text-sm
+          ${copiedId === msg.id ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-400 hover:bg-gray-200 hover:text-gray-600'}`}>
+        {copiedId === msg.id ? '✓' : (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+        )}
+      </button>
+      <button onClick={() => onToggleProcess(msg.id)}
+        title={msg.is_processed ? '已处理' : '标为已处理'}
+        className={`w-11 h-11 sm:w-7 sm:h-7 flex items-center justify-center rounded-full transition text-sm
+          ${msg.is_processed
+            ? 'bg-green-100 text-green-600 hover:bg-green-200'
+            : 'bg-gray-100 text-gray-400 hover:bg-gray-200 hover:text-gray-600'
+          }`}>
+        {msg.is_processed ? '✓' : '○'}
+      </button>
+      <MoreMenu onEdit={onEdit} onDelete={onDelete} />
     </div>
   )
 }
@@ -190,6 +313,9 @@ function App() {
   const [editingId, setEditingId] = useState(null)
   const [editContent, setEditContent] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [perfCurrent, setPerfCurrent] = useState(null)
+  const [perfHistory, setPerfHistory] = useState(loadPerfHistory)
 
   const fetchTags = useCallback(async () => {
     const res = await api('/api/tags')
@@ -207,7 +333,33 @@ function App() {
     setTotalPages(data.total_pages)
   }, [page, activeTag])
 
-  useEffect(() => { if (username) { fetchMessages(); fetchTags() } }, [username, fetchMessages, fetchTags])
+  const loadAll = useCallback(async () => {
+    setLoading(true)
+    perfBucket = []
+    const start = performance.now()
+    try {
+      await Promise.all([fetchMessages(), fetchTags()])
+      const entries = perfBucket || []
+      const summary = {
+        at: Date.now(),
+        loadMs: performance.now() - start,
+        serverMs: entries.reduce((s, e) => s + e.serverMs, 0),
+        queries: entries.reduce((s, e) => s + e.queries, 0),
+        entries,
+      }
+      setPerfCurrent(summary)
+      setPerfHistory(prev => {
+        const next = [...prev, { at: summary.at, version: VERSION, loadMs: summary.loadMs, serverMs: summary.serverMs, queries: summary.queries }].slice(-PERF_HISTORY_MAX)
+        localStorage.setItem(PERF_HISTORY_KEY, JSON.stringify(next))
+        return next
+      })
+    } finally {
+      perfBucket = null
+      setLoading(false)
+    }
+  }, [fetchMessages, fetchTags])
+
+  useEffect(() => { if (username) loadAll() }, [username, loadAll])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -216,10 +368,8 @@ function App() {
     try {
       await api('/api/messages', { method: 'POST', body: JSON.stringify({ content: input }) })
       setInput('')
-      setPage(1)
-      setActiveTag(null)
-      fetchMessages()
-      fetchTags()
+      if (page === 1 && !activeTag) loadAll()
+      else { setPage(1); setActiveTag(null) }
     } catch {
       // keep input so user can retry
     } finally {
@@ -228,6 +378,7 @@ function App() {
   }
 
   const handleKeyDown = (e) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(e) }
   }
 
@@ -282,38 +433,38 @@ function App() {
   if (!username) return <AuthPage onLogin={setUsername} />
 
   return (
-    <div className="min-h-screen bg-gray-100 p-8">
+    <div className="min-h-screen bg-gray-100 p-4 sm:p-8">
       <div className="max-w-2xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6">
           <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-bold">文枢</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold">文枢</h1>
             <span className="text-xs bg-gray-200 text-gray-500 px-2 py-0.5 rounded-full">{VERSION}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <span className="text-sm text-gray-500">{username}</span>
-            <button onClick={logout} className="text-sm text-gray-400 hover:text-gray-600">退出</button>
+            <button onClick={logout} className="text-sm text-gray-400 hover:text-gray-600 py-3 -my-1 px-1 -mr-1">退出</button>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="mb-6 relative">
+        <form onSubmit={handleSubmit} className="mb-4 sm:mb-6 relative">
           <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown} disabled={submitting}
             placeholder="输入消息... (Enter 发送，Shift+Enter 换行)" rows={3}
-            className={`w-full p-3 pb-12 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono ${submitting ? 'opacity-60' : ''}`} />
+            className={`w-full p-3 pb-14 sm:pb-12 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 font-sans sm:font-mono text-sm sm:text-base ${submitting ? 'opacity-60' : ''}`} />
           <button type="submit" disabled={submitting}
-            className={`absolute right-3 bottom-3 px-6 py-2 text-white rounded-lg transition
+            className={`absolute right-3 bottom-3 px-5 sm:px-6 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-white rounded-lg transition
               ${submitting ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-500 hover:bg-blue-600'}`}>
             {submitting ? '发布中...' : '发布'}</button>
         </form>
 
         {tags.length > 0 && (
-          <div className="flex items-center gap-2 mb-4 flex-wrap">
-            <span className="text-sm text-gray-400 mr-1">标签：</span>
+          <div className="flex items-center gap-1.5 sm:gap-2 mb-3 sm:mb-4 flex-wrap">
+            <span className="text-sm text-gray-400 mr-0.5 sm:mr-1">标签：</span>
             {tags.map(t => {
               const c = TAG_COLORS[t.name] || DEFAULT_TAG_COLOR
               const isActive = activeTag === t.name
               return (
                 <button key={t.name} onClick={() => clickTag(t.name)}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium transition
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-2 sm:py-1 min-h-[44px] sm:min-h-0 text-sm font-medium transition
                     ${isActive ? c.active : `${c.bg} ${c.text} hover:opacity-80`}`}>
                   {t.name}
                   <span className={`text-xs ${isActive ? 'opacity-80' : 'opacity-50'}`}>{t.count}</span>
@@ -322,81 +473,86 @@ function App() {
             })}
             {activeTag && (
               <button onClick={() => { setActiveTag(null); setPage(1) }}
-                className="text-xs text-gray-400 hover:text-gray-600 ml-1">清除筛选</button>
+                className="text-xs text-gray-400 hover:text-gray-600 ml-1 py-3 -my-1">清除筛选</button>
             )}
           </div>
         )}
 
-        <div className="text-sm text-gray-400 mb-3">
+        <div className="text-sm text-gray-400 mb-2 sm:mb-3">
           共 {total} 条{activeTag ? ` · 筛选：${activeTag}` : ''}
         </div>
 
+        {loading ? (
+          <div className="py-12 text-center text-sm text-gray-400">加载中…</div>
+        ) : (
         <div className="space-y-3">
           {messages.map(msg => {
             const isCode = msg.tags && msg.tags.includes('代码')
+            const actions = (
+              <MessageActions
+                msg={msg}
+                copiedId={copiedId}
+                onCopy={copyToClipboard}
+                onToggleProcess={toggleProcess}
+                onEdit={() => startEdit(msg)}
+                onDelete={() => deleteMessage(msg.id)}
+              />
+            )
             return (
-              <div key={msg.id} className={`group p-4 rounded-lg border ${msg.is_processed ? 'bg-gray-50 border-gray-300' : 'bg-white border-gray-200'}`}>
+              <div key={msg.id} className={`group p-3 sm:p-4 rounded-lg border ${msg.is_processed ? 'bg-gray-50 border-gray-300' : 'bg-white border-gray-200'}`}>
                 <div className="flex items-start justify-between gap-3">
-                  <div className={`flex items-start gap-2 min-w-0 flex-1 ${isCode ? 'flex-col' : ''}`}>
-                    <span className="text-xs text-gray-400 font-mono shrink-0">#{msg.id}</span>
+                  <div className="flex-1 min-w-0">
                     {editingId === msg.id ? (
-                      <div className="flex-1 flex gap-2 w-full">
+                      <div className="flex gap-2 w-full">
                         <textarea value={editContent} onChange={e => setEditContent(e.target.value)}
-                          className="flex-1 p-2 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-mono"
+                          className="flex-1 min-w-0 p-2 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-mono"
                           rows={4} autoFocus
                           onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) { saveEdit(msg.id) }; if (e.key === 'Escape') cancelEdit() }} />
                         <div className="flex flex-col gap-1">
                           <button onClick={() => saveEdit(msg.id)}
-                            className="px-2 py-1 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">保存</button>
+                            className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">保存</button>
                           <button onClick={cancelEdit}
-                            className="px-2 py-1 text-xs bg-gray-200 text-gray-600 rounded hover:bg-gray-300">取消</button>
+                            className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-gray-200 text-gray-600 rounded hover:bg-gray-300">取消</button>
                         </div>
                       </div>
                     ) : (
-                      <div className={`flex-1 ${isCode ? 'w-full' : ''}`}>
-                        <MessageContent msg={msg} />
-                        {msg.is_edited && <span className="text-xs text-gray-400 ml-1">(已编辑)</span>}
+                      <div className={`flex items-start gap-2 ${isCode ? 'sm:flex-col' : ''}`}>
+                        <span className="hidden sm:inline text-xs text-gray-400 font-mono shrink-0">#{msg.id}</span>
+                        <div className="flex-1 min-w-0">
+                          <MessageContent msg={msg} />
+                          {msg.is_edited && <span className="text-xs text-gray-400 ml-1">(已编辑)</span>}
+                        </div>
                       </div>
                     )}
                   </div>
-                  {editingId !== msg.id && (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button onClick={() => copyToClipboard(msg.content, msg.id)}
-                        title="复制"
-                        className={`w-7 h-7 flex items-center justify-center rounded-full transition text-sm
-                          ${copiedId === msg.id ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-400 hover:bg-gray-200 hover:text-gray-600'}`}>
-                        {copiedId === msg.id ? '✓' : (
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="9" y="9" width="13" height="13" rx="2"/>
-                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                          </svg>
-                        )}
-                      </button>
-                      <button onClick={() => toggleProcess(msg.id)}
-                        title={msg.is_processed ? '已处理' : '标为已处理'}
-                        className={`w-7 h-7 flex items-center justify-center rounded-full transition text-sm
-                          ${msg.is_processed
-                            ? 'bg-green-100 text-green-600 hover:bg-green-200'
-                            : 'bg-gray-100 text-gray-400 hover:bg-gray-200 hover:text-gray-600'
-                          }`}>
-                        {msg.is_processed ? '✓' : '○'}
-                      </button>
-                      <MoreMenu onEdit={() => startEdit(msg)} onDelete={() => deleteMessage(msg.id)} />
-                    </div>
-                  )}
+                  {editingId !== msg.id && <div className="hidden sm:flex">{actions}</div>}
                 </div>
-                <div className="mt-2 flex items-center justify-between">
-                  <div className="flex gap-1.5">
+                <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {msg.tags.map(t => <TagBadge key={t} name={t} small />)}
+                    <span className="sm:hidden text-xs text-gray-400 font-mono">#{msg.id}</span>
                   </div>
-                  <span className="text-xs text-gray-400">{formatTime(msg.created_at)}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs text-gray-400">
+                      <span className="sm:hidden">{formatShortTime(msg.created_at)}</span>
+                      <span className="hidden sm:inline">{formatTime(msg.created_at)}</span>
+                    </span>
+                    {editingId !== msg.id && <div className="flex sm:hidden">{actions}</div>}
+                  </div>
                 </div>
               </div>
             )
           })}
         </div>
+        )}
 
         <Pagination page={page} totalPages={totalPages} onPage={setPage} />
+
+        <PerfPanel
+          current={perfCurrent}
+          history={perfHistory}
+          onClear={() => { localStorage.removeItem(PERF_HISTORY_KEY); setPerfHistory([]) }}
+        />
       </div>
     </div>
   )

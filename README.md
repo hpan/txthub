@@ -275,7 +275,7 @@ curl https://your-domain.vercel.app/api/messages?page=1&page_size=10&tag=网盘 
 ./start.sh
 ```
 
-访问 http://localhost:3000，后端 API 运行在 http://localhost:8000。
+访问 http://localhost:3000，后端 API 运行在 http://localhost:8001。
 
 ### 手动启动
 
@@ -285,7 +285,7 @@ curl https://your-domain.vercel.app/api/messages?page=1&page_size=10&tag=网盘 
 cd backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8001
 ```
 
 **前端**（React + Vite）：
@@ -296,7 +296,7 @@ npm install
 npm run dev
 ```
 
-Vite 开发服务器会将 `/api` 请求代理到后端 `http://127.0.0.1:8000`（配置在 `frontend/vite.config.js`）。
+Vite 开发服务器会将 `/api` 请求代理到后端 `http://127.0.0.1:8001`（配置在 `frontend/vite.config.js`）。
 
 ## 部署到 Vercel
 

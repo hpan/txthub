@@ -1,6 +1,7 @@
 import os
 import re
 import time
+from contextvars import ContextVar
 import psycopg2
 import bcrypt
 from fastapi import FastAPI, HTTPException, Depends, Header
@@ -14,7 +15,56 @@ SECRET_KEY = "txthub-secret-key-change-in-production"
 ALGORITHM = "HS256"
 
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
+                   expose_headers=["X-Server-Ms", "X-Query-Count"])
+
+class _Perf:
+    def __init__(self):
+        self.queries = 0
+
+_perf = ContextVar("perf", default=None)
+
+class _CountingCursor:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def execute(self, query, *args, **kwargs):
+        p = _perf.get()
+        if p is not None:
+            p.queries += 1
+        return self._cur.execute(query, *args, **kwargs)
+
+    def executemany(self, query, *args, **kwargs):
+        p = _perf.get()
+        if p is not None:
+            p.queries += 1
+        return self._cur.executemany(query, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
+
+class _CountingConnection:
+    def __init__(self, conn):
+        object.__setattr__(self, "_conn", conn)
+
+    def cursor(self):
+        return _CountingCursor(self._conn.cursor())
+
+    def __setattr__(self, name, value):
+        setattr(self._conn, name, value)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+@app.middleware("http")
+async def perf_middleware(request, call_next):
+    p = _Perf()
+    _perf.set(p)
+    start = time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Server-Ms"] = f"{(time.perf_counter() - start) * 1000:.1f}"
+    response.headers["X-Query-Count"] = str(p.queries)
+    return response
 
 _db_initialized = False
 
@@ -35,15 +85,14 @@ def init_db():
     c.execute('CREATE TABLE IF NOT EXISTS messages (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), content TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, is_processed BOOLEAN NOT NULL DEFAULT FALSE)')
     c.execute('CREATE TABLE IF NOT EXISTS tags (id SERIAL PRIMARY KEY, name TEXT UNIQUE NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS message_tags (message_id INTEGER NOT NULL REFERENCES messages(id), tag_id INTEGER NOT NULL REFERENCES tags(id), PRIMARY KEY (message_id, tag_id))')
-    # Migration: change REAL to DOUBLE PRECISION if needed
-    try:
+    # Migration: only alter when the column is actually missing or has the old type
+    c.execute("SELECT data_type FROM information_schema.columns WHERE table_name = 'messages' AND column_name = 'created_at'")
+    row = c.fetchone()
+    if row and row[0] != 'double precision':
         c.execute('ALTER TABLE messages ALTER COLUMN created_at TYPE DOUBLE PRECISION')
-    except Exception:
-        pass  # already correct type or table doesn't exist yet
-    try:
-        c.execute('ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_edited BOOLEAN NOT NULL DEFAULT FALSE')
-    except Exception:
-        pass
+    c.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'messages' AND column_name = 'is_edited'")
+    if not c.fetchone():
+        c.execute('ALTER TABLE messages ADD COLUMN is_edited BOOLEAN NOT NULL DEFAULT FALSE')
     conn.close()
 
 def get_db():
@@ -53,7 +102,7 @@ def get_db():
         _db_initialized = True
     conn = psycopg2.connect(get_db_url())
     conn.autocommit = True
-    return conn
+    return _CountingConnection(conn)
 
 CLOUD_DRIVE_PATTERNS = [r'pan\.baidu\.com', r'quark\.cn', r'www\.alipan\.com', r'aliyundrive\.com', r'pan\.xunlei\.com', r'cloud\.189\.cn']
 
@@ -144,11 +193,6 @@ def ensure_tag(conn, name):
     c.execute("INSERT INTO tags (name) VALUES (%s) RETURNING id", (name,))
     return c.fetchone()[0]
 
-def get_message_tags(conn, message_id):
-    c = conn.cursor()
-    c.execute('SELECT t.name FROM tags t JOIN message_tags mt ON t.id = mt.tag_id WHERE mt.message_id = %s', (message_id,))
-    return [row[0] for row in c.fetchall()]
-
 class UserCreate(BaseModel):
     username: str
     password: str
@@ -174,11 +218,11 @@ class PaginatedMessages(BaseModel):
     total_pages: int
 
 @app.get("/api/health")
-async def health():
+def health():
     return {"status": "ok"}
 
 @app.get("/api/debug")
-async def debug():
+def debug():
     info = {"status": "ok"}
     try:
         url = get_db_url()
@@ -193,7 +237,7 @@ async def debug():
     return info
 
 @app.post("/api/register")
-async def register(user: UserCreate):
+def register(user: UserCreate):
     if len(user.username) < 2 or len(user.password) < 4:
         raise HTTPException(status_code=400, detail="用户名至少2位，密码至少4位")
     conn = get_db()
@@ -211,7 +255,7 @@ async def register(user: UserCreate):
     return {"token": token, "username": user.username}
 
 @app.post("/api/login")
-async def login(user: UserCreate):
+def login(user: UserCreate):
     conn = get_db()
     c = conn.cursor()
     c.execute("SELECT id, username, password_hash FROM users WHERE username = %s", (user.username,))
@@ -223,7 +267,7 @@ async def login(user: UserCreate):
     return {"token": token, "username": row[1]}
 
 @app.get("/api/me")
-async def get_me(user_id: int = Depends(get_current_user)):
+def get_me(user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     c.execute("SELECT id, username FROM users WHERE id = %s", (user_id,))
@@ -232,7 +276,7 @@ async def get_me(user_id: int = Depends(get_current_user)):
     return {"id": row[0], "username": row[1]}
 
 @app.get("/api/tags")
-async def list_tags(user_id: int = Depends(get_current_user)):
+def list_tags(user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     c.execute('SELECT t.name, COUNT(mt.message_id) as count FROM tags t JOIN message_tags mt ON t.id = mt.tag_id JOIN messages m ON mt.message_id = m.id WHERE m.user_id = %s GROUP BY t.id ORDER BY count DESC', (user_id,))
@@ -241,7 +285,7 @@ async def list_tags(user_id: int = Depends(get_current_user)):
     return [{"name": r[0], "count": r[1]} for r in rows]
 
 @app.post("/api/messages", response_model=Message)
-async def create_message(msg: MessageCreate, user_id: int = Depends(get_current_user)):
+def create_message(msg: MessageCreate, user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     created_at = time.time()
@@ -257,7 +301,7 @@ async def create_message(msg: MessageCreate, user_id: int = Depends(get_current_
     return {"id": msg_id, "user_id": user_id, "username": username, "content": msg.content, "created_at": created_at, "is_processed": False, "is_edited": False, "tags": tag_names}
 
 @app.get("/api/messages", response_model=PaginatedMessages)
-async def list_messages(page: int = 1, page_size: int = 10, tag: Optional[str] = None, user_id: int = Depends(get_current_user)):
+def list_messages(page: int = 1, page_size: int = 10, tag: Optional[str] = None, user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     if tag:
@@ -273,16 +317,22 @@ async def list_messages(page: int = 1, page_size: int = 10, tag: Optional[str] =
     else:
         c.execute('SELECT m.id, m.user_id, u.username, m.content, m.created_at, m.is_processed, m.is_edited FROM messages m JOIN users u ON m.user_id = u.id WHERE m.user_id = %s ORDER BY m.created_at DESC, m.id DESC LIMIT %s OFFSET %s', (user_id, page_size, offset))
     rows = c.fetchall()
+    tags_by_msg = {}
+    if rows:
+        ids = [r[0] for r in rows]
+        c.execute('SELECT mt.message_id, t.name FROM message_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.message_id = ANY(%s)', (ids,))
+        for message_id, name in c.fetchall():
+            tags_by_msg.setdefault(message_id, []).append(name)
     items = []
     for r in rows:
         item = {"id": r[0], "user_id": r[1], "username": r[2], "content": r[3], "created_at": r[4], "is_processed": r[5], "is_edited": r[6] if len(r) > 6 else False}
-        item["tags"] = get_message_tags(conn, item["id"])
+        item["tags"] = tags_by_msg.get(item["id"], [])
         items.append(item)
     conn.close()
     return {"items": items, "total": total, "page": page, "page_size": page_size, "total_pages": total_pages}
 
 @app.put("/api/messages/{message_id}/process")
-async def process_message(message_id: int, user_id: int = Depends(get_current_user)):
+def process_message(message_id: int, user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     c.execute("SELECT is_processed FROM messages WHERE id = %s AND user_id = %s", (message_id, user_id))
@@ -301,7 +351,7 @@ class MessageUpdate(BaseModel):
     content: str
 
 @app.put("/api/messages/{message_id}")
-async def edit_message(message_id: int, msg: MessageUpdate, user_id: int = Depends(get_current_user)):
+def edit_message(message_id: int, msg: MessageUpdate, user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     c.execute("SELECT id FROM messages WHERE id = %s AND user_id = %s", (message_id, user_id))
@@ -319,7 +369,7 @@ async def edit_message(message_id: int, msg: MessageUpdate, user_id: int = Depen
     return {"status": "updated", "is_edited": True, "tags": tag_names}
 
 @app.delete("/api/messages/{message_id}")
-async def delete_message(message_id: int, user_id: int = Depends(get_current_user)):
+def delete_message(message_id: int, user_id: int = Depends(get_current_user)):
     conn = get_db()
     c = conn.cursor()
     c.execute("SELECT id FROM messages WHERE id = %s AND user_id = %s", (message_id, user_id))

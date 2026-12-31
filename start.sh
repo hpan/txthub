@@ -3,7 +3,7 @@ cd "$(dirname "$0")"
 
 echo "Starting TxtHub backend..."
 cd backend && source venv/bin/activate
-uvicorn main:app --host 0.0.0.0 --port 8000 &
+uvicorn main:app --host 0.0.0.0 --port 8001 &
 BACKEND_PID=$!
 cd ..
 
@@ -15,7 +15,7 @@ cd ..
 echo ""
 echo "=== TxtHub is running ==="
 echo "Frontend: http://localhost:3000"
-echo "Backend API: http://localhost:8000"
+echo "Backend API: http://localhost:8001"
 echo ""
 echo "Press Ctrl+C to stop"
 

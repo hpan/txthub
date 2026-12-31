@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wenshu-v4'
+const CACHE_NAME = 'wenshu-v6'
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icon-192.png',

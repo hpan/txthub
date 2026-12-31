@@ -10,7 +10,7 @@ npm run dev      # 启动开发服务器 (localhost:3000)
 npm run build    # 构建生产版本 → dist/
 ```
 
-开发模式下 `/api` 请求自动代理到后端 `http://127.0.0.1:8000`（见 `vite.config.js`）。
+开发模式下 `/api` 请求自动代理到后端 `http://127.0.0.1:8001`（见 `vite.config.js`）。
 
 ## 关键文件
 

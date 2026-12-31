@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import './App.css'
 
 const PAGE_SIZE = 10
-const VERSION = 'v1.0.4'
+const MASONRY_PAGE_SIZE = 30
+const VIEW_MODE_KEY = 'txthub_view_mode'
+const VERSION = 'v1.0.6'
 const PERF_HISTORY_KEY = 'txthub_perf_history'
 const PERF_HISTORY_MAX = 20
 let perfBucket = null
@@ -12,6 +14,12 @@ function formatTime(ts) {
   const d = new Date(ts * 1000)
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function formatDateTime(ts) {
+  const d = new Date(ts * 1000)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function formatShortTime(ts) {
@@ -63,11 +71,11 @@ function AuthPage({ onLogin }) {
   }
 
   return (
-    <div className="min-h-screen bg-gray-100 flex items-center justify-center">
-      <div className="bg-white p-6 sm:p-8 rounded-xl shadow-md w-full max-w-sm mx-4">
+    <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-lg border border-gray-100 w-full max-w-sm mx-4">
         <div className="flex items-center justify-center gap-2 mb-6">
-          <h1 className="text-2xl font-bold">文枢</h1>
-          <span className="text-xs bg-gray-200 text-gray-500 px-2 py-0.5 rounded-full">{VERSION}</span>
+          <h1 className="text-2xl font-bold tracking-tight">文枢</h1>
+          <span className="text-xs bg-gray-200/70 text-gray-500 px-2 py-0.5 rounded-full font-medium">{VERSION}</span>
         </div>
         <div className="flex mb-6 border-b">
           <button onClick={() => { setMode('login'); setError('') }}
@@ -112,8 +120,8 @@ function Pagination({ page, totalPages, onPage }) {
   for (let i = start; i <= end; i++) pages.push(i)
   const btn = (p, label, disabled = false) => (
     <button key={label} disabled={disabled || p === page} onClick={() => onPage(p)}
-      className={`px-2.5 sm:px-3 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-sm rounded border transition
-        ${p === page ? 'bg-blue-500 text-white border-blue-500' : 'bg-white hover:bg-gray-50'}
+      className={`px-2.5 sm:px-3 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 text-sm rounded-lg border transition shadow-sm
+        ${p === page ? 'bg-blue-500 text-white border-blue-500 shadow' : 'bg-white border-gray-200 hover:bg-gray-50'}
         ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}>{label}</button>
   )
   return (
@@ -195,11 +203,11 @@ function PerfPanel({ current, history, onClear }) {
 }
 
 const TAG_COLORS = {
-  '网盘': { bg: 'bg-purple-100', text: 'text-purple-700', active: 'bg-purple-500 text-white' },
-  '日记': { bg: 'bg-amber-100', text: 'text-amber-700', active: 'bg-amber-500 text-white' },
-  '代码': { bg: 'bg-emerald-100', text: 'text-emerald-700', active: 'bg-emerald-500 text-white' },
+  '网盘': { bg: 'bg-purple-50', border: 'border-purple-200', text: 'text-purple-700', active: 'bg-purple-500 text-white border border-purple-500' },
+  '日记': { bg: 'bg-amber-50', border: 'border-amber-200', text: 'text-amber-700', active: 'bg-amber-500 text-white border border-amber-500' },
+  '代码': { bg: 'bg-emerald-50', border: 'border-emerald-200', text: 'text-emerald-700', active: 'bg-emerald-500 text-white border border-emerald-500' },
 }
-const DEFAULT_TAG_COLOR = { bg: 'bg-gray-100', text: 'text-gray-600', active: 'bg-gray-500 text-white' }
+const DEFAULT_TAG_COLOR = { bg: 'bg-gray-50', border: 'border-gray-200', text: 'text-gray-600', active: 'bg-gray-500 text-white border border-gray-500' }
 
 function LinkifyText({ text }) {
   const urlRegex = /(https?:\/\/[^\s]+)/g
@@ -209,7 +217,7 @@ function LinkifyText({ text }) {
       {parts.map((part, i) =>
         urlRegex.test(part) ? (
           <a key={i} href={part} target="_blank" rel="noopener noreferrer"
-            className="text-blue-500 hover:underline break-all">{part}</a>
+            className="text-blue-600 hover:underline break-all decoration-blue-300 underline-offset-2">{part}</a>
         ) : (
           <span key={i}>{part}</span>
         )
@@ -222,7 +230,7 @@ function MessageContent({ msg }) {
   const isCode = msg.tags && msg.tags.includes('代码')
   if (isCode) {
     return (
-      <pre className="bg-gray-100 text-gray-600 rounded-lg p-3 overflow-x-auto text-sm font-mono leading-relaxed whitespace-pre-wrap break-all border border-gray-200/60">
+      <pre className="bg-gray-50 text-gray-700 rounded-lg p-3.5 overflow-x-auto text-[13px] font-mono leading-relaxed whitespace-pre-wrap break-all border border-gray-200/70">
         <code>{msg.content}</code>
       </pre>
     )
@@ -233,7 +241,7 @@ function MessageContent({ msg }) {
 function TagBadge({ name, small = false }) {
   const c = TAG_COLORS[name] || DEFAULT_TAG_COLOR
   return (
-    <span className={`inline-block rounded-full ${c.bg} ${c.text} ${small ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-sm'} font-medium`}>
+    <span className={`inline-block rounded-full border ${c.border} ${c.bg} ${c.text} ${small ? 'px-2 py-px text-xs' : 'px-3 py-1 text-sm'} font-medium leading-5`}>
       {name}
     </span>
   )
@@ -300,6 +308,68 @@ function MessageActions({ msg, copiedId, onCopy, onToggleProcess, onEdit, onDele
   )
 }
 
+function ViewSwitch({ mode, onChange }) {
+  return (
+    <div role="group" aria-label="展示形式" className="inline-flex items-center bg-gray-200/70 p-1 rounded-lg">
+      {[['list', '列表'], ['masonry', '瀑布流']].map(([value, label]) => (
+        <button key={value} type="button" aria-pressed={mode === value} onClick={() => onChange(value)}
+          className={`px-3 py-1.5 min-h-[44px] sm:min-h-0 text-sm rounded-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+            ${mode === value ? 'bg-white text-blue-600 shadow-sm font-medium' : 'text-gray-500 hover:text-gray-700'}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function MessageCard({ msg, editing, editContent, copiedId, compact, onEditContent, onSaveEdit, onCancelEdit, onCopy, onToggleProcess, onEdit, onDelete }) {
+  return (
+    <div className={`group p-4 rounded-xl border transition-shadow break-inside-avoid ${compact ? 'mb-3' : ''} shadow-sm hover:shadow-md
+      ${msg.is_processed ? 'bg-gray-50/70 border-gray-200' : 'bg-white border-gray-200/80'}`}>
+      {editing ? (
+        <div className="flex gap-2 w-full">
+          <textarea value={editContent} onChange={e => onEditContent(e.target.value)}
+            className="flex-1 min-w-0 p-2 border border-gray-200 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 text-sm font-mono"
+            rows={4} autoFocus
+            onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) { onSaveEdit(msg.id) }; if (e.key === 'Escape') onCancelEdit() }} />
+          <div className="flex flex-col gap-1">
+            <button onClick={() => onSaveEdit(msg.id)}
+              className="px-3 py-2.5 sm:px-2.5 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-blue-500 text-white rounded-md shadow-sm hover:bg-blue-600 transition">保存</button>
+            <button onClick={onCancelEdit}
+              className="px-3 py-2.5 sm:px-2.5 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-gray-100 text-gray-600 rounded-md hover:bg-gray-200 transition">取消</button>
+          </div>
+        </div>
+      ) : (
+        <div className={msg.is_processed ? 'text-gray-500' : ''}>
+          <MessageContent msg={msg} />
+          {msg.is_edited && <span className="text-xs text-gray-400 ml-1">(已编辑)</span>}
+        </div>
+      )}
+      <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <span className="text-xs text-gray-400 font-mono tabular-nums">#{msg.id}</span>
+          {msg.tags.map(t => <TagBadge key={t} name={t} small />)}
+        </div>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <span className="text-xs text-gray-400 tabular-nums" title={formatTime(msg.created_at)}>
+            {formatDateTime(msg.created_at)}
+          </span>
+          {!editing && (
+            <MessageActions
+              msg={msg}
+              copiedId={copiedId}
+              onCopy={onCopy}
+              onToggleProcess={onToggleProcess}
+              onEdit={onEdit}
+              onDelete={onDelete}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const [username, setUsername] = useState(() => localStorage.getItem('username'))
   const [messages, setMessages] = useState([])
@@ -316,46 +386,67 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [perfCurrent, setPerfCurrent] = useState(null)
   const [perfHistory, setPerfHistory] = useState(loadPerfHistory)
+  const [viewMode, setViewMode] = useState(() => localStorage.getItem(VIEW_MODE_KEY) === 'masonry' ? 'masonry' : 'list')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const isMasonry = viewMode === 'masonry'
 
-  const fetchMessages = useCallback(async () => {
-    let url = `/api/messages?page=${page}&page_size=${PAGE_SIZE}`
+  const fetchMessages = useCallback(async (p = 1, append = false) => {
+    const pageSize = isMasonry ? MASONRY_PAGE_SIZE : PAGE_SIZE
+    let url = `/api/messages?page=${p}&page_size=${pageSize}`
     if (activeTag) url += `&tag=${encodeURIComponent(activeTag)}`
     const res = await api(url)
     if (res.status === 401) { localStorage.clear(); setUsername(null); return }
     const data = await res.json()
-    setMessages(data.items)
+    setMessages(prev => append ? [...prev, ...data.items] : data.items)
     if (data.tags) setTags(data.tags)
     setTotal(data.total)
     setTotalPages(data.total_pages)
-  }, [page, activeTag])
+    setPage(p)
+  }, [isMasonry, activeTag])
 
-  const loadAll = useCallback(async () => {
-    setLoading(true)
-    perfBucket = []
+  const loadAll = useCallback(async (p = 1, append = false, silent = false) => {
+    if (!silent) setLoading(true)
+    perfBucket = append ? null : []
     const start = performance.now()
     try {
-      await fetchMessages()
-      const entries = perfBucket || []
-      const summary = {
-        at: Date.now(),
-        loadMs: performance.now() - start,
-        serverMs: entries.reduce((s, e) => s + e.serverMs, 0),
-        queries: entries.reduce((s, e) => s + e.queries, 0),
-        entries,
+      await fetchMessages(p, append)
+      if (!append) {
+        const entries = perfBucket || []
+        const summary = {
+          at: Date.now(),
+          loadMs: performance.now() - start,
+          serverMs: entries.reduce((s, e) => s + e.serverMs, 0),
+          queries: entries.reduce((s, e) => s + e.queries, 0),
+          entries,
+        }
+        setPerfCurrent(summary)
+        setPerfHistory(prev => {
+          const next = [...prev, { at: summary.at, version: VERSION, loadMs: summary.loadMs, serverMs: summary.serverMs, queries: summary.queries }].slice(-PERF_HISTORY_MAX)
+          localStorage.setItem(PERF_HISTORY_KEY, JSON.stringify(next))
+          return next
+        })
       }
-      setPerfCurrent(summary)
-      setPerfHistory(prev => {
-        const next = [...prev, { at: summary.at, version: VERSION, loadMs: summary.loadMs, serverMs: summary.serverMs, queries: summary.queries }].slice(-PERF_HISTORY_MAX)
-        localStorage.setItem(PERF_HISTORY_KEY, JSON.stringify(next))
-        return next
-      })
     } finally {
       perfBucket = null
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [fetchMessages])
 
   useEffect(() => { if (username) loadAll() }, [username, loadAll])
+
+  const switchView = (mode) => {
+    if (mode === viewMode) return
+    localStorage.setItem(VIEW_MODE_KEY, mode)
+    setViewMode(mode)
+    setPage(1)
+  }
+
+  const loadMore = async () => {
+    if (loadingMore || messages.length >= total) return
+    setLoadingMore(true)
+    try { await loadAll(page + 1, true, true) }
+    finally { setLoadingMore(false) }
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -364,8 +455,8 @@ function App() {
     try {
       await api('/api/messages', { method: 'POST', body: JSON.stringify({ content: input }) })
       setInput('')
-      if (page === 1 && !activeTag) loadAll()
-      else { setPage(1); setActiveTag(null) }
+      if (activeTag) { setActiveTag(null); setPage(1) }
+      else loadAll(1, false, true)
     } catch {
       // keep input so user can retry
     } finally {
@@ -380,12 +471,12 @@ function App() {
 
   const toggleProcess = async (id) => {
     await api(`/api/messages/${id}/process`, { method: 'PUT' })
-    fetchMessages()
+    loadAll(1, false, true)
   }
 
   const deleteMessage = async (id) => {
     await api(`/api/messages/${id}`, { method: 'DELETE' })
-    fetchMessages()
+    loadAll(1, false, true)
   }
 
   const startEdit = (msg) => {
@@ -401,7 +492,7 @@ function App() {
     })
     setEditingId(null)
     setEditContent('')
-    fetchMessages()
+    loadAll(1, false, true)
   }
 
   const cancelEdit = () => {
@@ -426,27 +517,42 @@ function App() {
 
   if (!username) return <AuthPage onLogin={setUsername} />
 
+  const cardProps = (msg) => ({
+    msg,
+    editing: editingId === msg.id,
+    editContent,
+    copiedId,
+    compact: isMasonry,
+    onEditContent: setEditContent,
+    onSaveEdit: saveEdit,
+    onCancelEdit: cancelEdit,
+    onCopy: copyToClipboard,
+    onToggleProcess: toggleProcess,
+    onEdit: () => startEdit(msg),
+    onDelete: () => deleteMessage(msg.id),
+  })
+
   return (
-    <div className="min-h-screen bg-gray-100 p-4 sm:p-8">
-      <div className="max-w-3xl mx-auto">
+    <div className={`min-h-screen bg-gray-50 ${isMasonry ? 'p-4 sm:p-6' : 'p-4 sm:p-8'}`}>
+      <div className={isMasonry ? 'w-full max-w-[1920px] mx-auto' : 'max-w-3xl mx-auto'}>
         <div className="flex items-center justify-between gap-2 mb-4 sm:mb-6">
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-bold">文枢</h1>
-            <span className="text-xs bg-gray-200 text-gray-500 px-2 py-0.5 rounded-full">{VERSION}</span>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">文枢</h1>
+            <span className="text-xs bg-gray-200/70 text-gray-500 px-2 py-0.5 rounded-full font-medium">{VERSION}</span>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
             <span className="text-sm text-gray-500">{username}</span>
-            <button onClick={logout} className="text-sm text-gray-400 hover:text-gray-600 py-3 -my-1 px-1 -mr-1">退出</button>
+            <button onClick={logout} className="text-sm text-gray-400 hover:text-gray-600 py-3 -my-1 px-1 -mr-1 transition">退出</button>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mb-4 sm:mb-6 relative">
           <textarea value={input} onChange={e => setInput(e.target.value)} onKeyDown={handleKeyDown} disabled={submitting}
             placeholder="输入消息... (Enter 发送，Shift+Enter 换行)" rows={3}
-            className={`w-full p-3 pb-14 sm:pb-12 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 font-sans sm:font-mono text-sm sm:text-base ${submitting ? 'opacity-60' : ''}`} />
+            className={`w-full p-3.5 pb-14 sm:pb-12 bg-white border border-gray-200 rounded-xl shadow-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 font-sans sm:font-mono text-sm sm:text-base placeholder:text-gray-400 transition ${submitting ? 'opacity-60' : ''}`} />
           <button type="submit" disabled={submitting}
-            className={`absolute right-3 bottom-3 px-5 sm:px-6 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-white rounded-lg transition
-              ${submitting ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-500 hover:bg-blue-600'}`}>
+            className={`absolute right-3 bottom-3 px-5 sm:px-6 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 text-white rounded-lg shadow-sm transition
+              ${submitting ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-500 hover:bg-blue-600 hover:shadow-md'}`}>
             {submitting ? '发布中...' : '发布'}</button>
         </form>
 
@@ -458,8 +564,8 @@ function App() {
               const isActive = activeTag === t.name
               return (
                 <button key={t.name} onClick={() => clickTag(t.name)}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-2 sm:py-1 min-h-[44px] sm:min-h-0 text-sm font-medium transition
-                    ${isActive ? c.active : `${c.bg} ${c.text} hover:opacity-80`}`}>
+                  className={`inline-flex items-center gap-1 rounded-full px-3 py-2 sm:py-1 min-h-[44px] sm:min-h-0 text-sm font-medium transition shadow-sm
+                    ${isActive ? `${c.active} shadow` : `${c.border} ${c.bg} ${c.text} hover:opacity-80`}`}>
                   {t.name}
                   <span className={`text-xs ${isActive ? 'opacity-80' : 'opacity-50'}`}>{t.count}</span>
                 </button>
@@ -467,68 +573,43 @@ function App() {
             })}
             {activeTag && (
               <button onClick={() => { setActiveTag(null); setPage(1) }}
-                className="text-xs text-gray-400 hover:text-gray-600 ml-1 py-3 -my-1">清除筛选</button>
+                className="text-xs text-gray-400 hover:text-gray-600 ml-1 py-3 -my-1 transition">清除筛选</button>
             )}
           </div>
         )}
 
-        <div className="text-sm text-gray-400 mb-2 sm:mb-3">
-          共 {total} 条{activeTag ? ` · 筛选：${activeTag}` : ''}
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <div className="text-sm text-gray-400">
+            共 {total} 条{activeTag ? ` · 筛选：${activeTag}` : ''}
+            {isMasonry && messages.length > 0 && ` · 已显示 ${messages.length} 条`}
+          </div>
+          <ViewSwitch mode={viewMode} onChange={switchView} />
         </div>
 
         {loading ? (
           <div className="py-12 text-center text-sm text-gray-400">加载中…</div>
+        ) : isMasonry ? (
+          <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 2xl:columns-5 [column-gap:0.75rem]">
+            {messages.map(msg => <MessageCard key={msg.id} {...cardProps(msg)} />)}
+          </div>
         ) : (
-        <div className="space-y-3">
-          {messages.map(msg => (
-            <div key={msg.id} className={`group p-3 sm:p-4 rounded-lg border ${msg.is_processed ? 'bg-gray-50 border-gray-300' : 'bg-white border-gray-200'}`}>
-              {editingId === msg.id ? (
-                <div className="flex gap-2 w-full">
-                  <textarea value={editContent} onChange={e => setEditContent(e.target.value)}
-                    className="flex-1 min-w-0 p-2 border rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm font-mono"
-                    rows={4} autoFocus
-                    onKeyDown={e => { if (e.key === 'Enter' && e.metaKey) { saveEdit(msg.id) }; if (e.key === 'Escape') cancelEdit() }} />
-                  <div className="flex flex-col gap-1">
-                    <button onClick={() => saveEdit(msg.id)}
-                      className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-blue-500 text-white rounded hover:bg-blue-600">保存</button>
-                    <button onClick={cancelEdit}
-                      className="px-3 py-2.5 sm:px-2 sm:py-1 min-h-[44px] sm:min-h-0 text-xs bg-gray-200 text-gray-600 rounded hover:bg-gray-300">取消</button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <MessageContent msg={msg} />
-                  {msg.is_edited && <span className="text-xs text-gray-400 ml-1">(已编辑)</span>}
-                </div>
-              )}
-              <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-gray-400 font-mono">#{msg.id}</span>
-                  {msg.tags.map(t => <TagBadge key={t} name={t} small />)}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs text-gray-400" title={formatTime(msg.created_at)}>
-                    <span className="sm:hidden">{formatShortTime(msg.created_at)}</span>
-                    <span className="hidden sm:inline">{formatTime(msg.created_at)}</span>
-                  </span>
-                  {editingId !== msg.id && (
-                    <MessageActions
-                      msg={msg}
-                      copiedId={copiedId}
-                      onCopy={copyToClipboard}
-                      onToggleProcess={toggleProcess}
-                      onEdit={() => startEdit(msg)}
-                      onDelete={() => deleteMessage(msg.id)}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+          <div className="space-y-3">
+            {messages.map(msg => <MessageCard key={msg.id} {...cardProps(msg)} />)}
+          </div>
         )}
 
-        <Pagination page={page} totalPages={totalPages} onPage={setPage} />
+        {isMasonry ? (
+          messages.length < total && (
+            <div className="mt-6 flex justify-center">
+              <button onClick={loadMore} disabled={loadingMore}
+                className="px-6 py-2.5 min-h-[44px] text-sm bg-white border rounded-lg hover:bg-gray-50 text-gray-600 disabled:opacity-50 transition">
+                {loadingMore ? '加载中…' : `加载更多（还有 ${total - messages.length} 条）`}
+              </button>
+            </div>
+          )
+        ) : (
+          <Pagination page={page} totalPages={totalPages} onPage={p => loadAll(p)} />
+        )}
 
         <PerfPanel
           current={perfCurrent}

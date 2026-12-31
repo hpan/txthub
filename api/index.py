@@ -11,11 +11,26 @@ from typing import List, Optional
 from jose import jwt, JWTError
 from mangum import Mangum
 
-SECRET_KEY = "txthub-secret-key-change-in-production"
+SECRET_KEY = os.environ.get("SECRET_KEY")
+if not SECRET_KEY:
+    if os.environ.get("VERCEL"):
+        # Fail closed in production: never run with a publicly-known key
+        raise RuntimeError("SECRET_KEY environment variable must be set in production")
+    SECRET_KEY = "dev-only-secret-key"  # local development fallback only
 ALGORITHM = "HS256"
+TOKEN_TTL_SECONDS = 30 * 24 * 3600  # 30 days
+
+CORS_ORIGINS = [
+    "http://localhost:3000", "http://127.0.0.1:3000",
+    "http://localhost:4173", "http://localhost:5173",
+]
 
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
+# Frontend and API are same-origin in production (Vercel rewrite); CORS only
+# exists for local cross-origin dev usage.
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS,
+                   allow_methods=["GET", "POST", "PUT", "DELETE"],
+                   allow_headers=["Authorization", "Content-Type"],
                    expose_headers=["X-Server-Ms", "X-Query-Count"])
 
 class _Perf:
@@ -181,6 +196,10 @@ def hash_password(password):
 def verify_password(password, hashed):
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
+def make_token(user_id):
+    return jwt.encode({"sub": str(user_id), "exp": time.time() + TOKEN_TTL_SECONDS},
+                      SECRET_KEY, algorithm=ALGORITHM)
+
 def get_current_user(authorization: Optional[str] = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="未登录")
@@ -190,9 +209,12 @@ def get_current_user(authorization: Optional[str] = Header(None)):
         user_id = payload.get("sub")
         if user_id is None:
             raise HTTPException(status_code=401, detail="无效的token")
+        if payload.get("exp") is None:
+            # Reject legacy tokens issued without expiry
+            raise HTTPException(status_code=401, detail="token已失效，请重新登录")
         return int(user_id)
     except JWTError:
-        raise HTTPException(status_code=401, detail="无效的token")
+        raise HTTPException(status_code=401, detail="token已失效，请重新登录")
 
 def ensure_tag(conn, name):
     c = conn.cursor()
@@ -235,21 +257,6 @@ class PaginatedMessages(BaseModel):
 def health():
     return {"status": "ok"}
 
-@app.get("/api/debug")
-def debug():
-    info = {"status": "ok"}
-    try:
-        url = get_db_url()
-        info["db_url"] = url[:30] + "..."
-    except Exception as e:
-        info["db_error"] = str(e)
-    try:
-        init_db()
-        info["db_init"] = "ok"
-    except Exception as e:
-        info["db_init_error"] = str(e)
-    return info
-
 @app.post("/api/register")
 def register(user: UserCreate):
     if len(user.username) < 2 or len(user.password) < 4:
@@ -265,7 +272,7 @@ def register(user: UserCreate):
               (user.username, h, time.time()))
     user_id = c.fetchone()[0]
     conn.close()
-    token = jwt.encode({"sub": str(user_id)}, SECRET_KEY, algorithm=ALGORITHM)
+    token = make_token(user_id)
     return {"token": token, "username": user.username}
 
 @app.post("/api/login")
@@ -277,7 +284,7 @@ def login(user: UserCreate):
     conn.close()
     if not row or not verify_password(user.password, row[2]):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
-    token = jwt.encode({"sub": str(row[0])}, SECRET_KEY, algorithm=ALGORITHM)
+    token = make_token(row[0])
     return {"token": token, "username": row[1]}
 
 @app.get("/api/me")
